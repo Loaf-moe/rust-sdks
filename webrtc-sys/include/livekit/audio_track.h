@@ -57,6 +57,10 @@ class AudioTrack : public MediaStreamTrack {
   void add_sink(const std::shared_ptr<NativeAudioSink>& sink) const;
   void remove_sink(const std::shared_ptr<NativeAudioSink>& sink) const;
 
+  // Scales how loud a remote track is played: 0 is silent, 1 is as sent,
+  // up to 10. Values outside that range are clamped. A local track ignores it.
+  void set_volume(double volume) const;
+
  private:
   webrtc::AudioTrackInterface* track() const {
     return static_cast<webrtc::AudioTrackInterface*>(track_.get());

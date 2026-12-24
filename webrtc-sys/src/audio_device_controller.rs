@@ -66,6 +66,31 @@ pub mod ffi {
         fn release_platform_adm(self: &AudioDeviceController);
         fn platform_adm_ref_count(self: &AudioDeviceController) -> i32;
         fn is_platform_adm_active(self: &AudioDeviceController) -> bool;
+
+        fn set_devices_updated_handler(
+            self: &AudioDeviceController,
+            handler: Box<DevicesUpdatedHandler>,
+        );
+    }
+
+    extern "Rust" {
+        type DevicesUpdatedHandler;
+
+        fn on_devices_updated(self: &DevicesUpdatedHandler);
+    }
+}
+
+/// Called when the platform reports that an input or output device was added
+/// or removed, or that a default device changed.
+pub struct DevicesUpdatedHandler(Box<dyn Fn() + Send + Sync>);
+
+impl DevicesUpdatedHandler {
+    pub fn new(handler: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Box::new(handler))
+    }
+
+    fn on_devices_updated(&self) {
+        (self.0)();
     }
 }
 

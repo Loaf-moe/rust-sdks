@@ -16,6 +16,7 @@
 
 #include "livekit/peer_connection_factory.h"
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -152,6 +153,26 @@ webrtc::Environment CreateEnvironment(bool zero_playout_delay,
       std::make_unique<CompositeFieldTrials>(std::move(views)));
 }
 
+// Builds the builtin audio processing module and keeps a reference to it for
+// the factory, which otherwise has no way to reach the module the media
+// engine owns.
+class RetainingAudioProcessingBuilder
+    : public webrtc::AudioProcessingBuilderInterface {
+ public:
+  explicit RetainingAudioProcessingBuilder(
+      std::shared_ptr<webrtc::scoped_refptr<webrtc::AudioProcessing>> built)
+      : built_(std::move(built)) {}
+
+  webrtc::scoped_refptr<webrtc::AudioProcessing> Build(
+      const webrtc::Environment& env) override {
+    *built_ = webrtc::BuiltinAudioProcessingBuilder().Build(env);
+    return *built_;
+  }
+
+ private:
+  std::shared_ptr<webrtc::scoped_refptr<webrtc::AudioProcessing>> built_;
+};
+
 }  // namespace
 
 class PeerConnectionObserver;
@@ -170,6 +191,8 @@ PeerConnectionFactory::PeerConnectionFactory(
     bool zero_playout_delay,
     bool enable_warp)
     : rtc_runtime_(rtc_runtime),
+      audio_processing_(std::make_shared<
+                        webrtc::scoped_refptr<webrtc::AudioProcessing>>()),
       env_(CreateEnvironment(zero_playout_delay, enable_warp)) {
   webrtc::PeerConnectionFactoryDependencies dependencies;
   dependencies.network_thread = rtc_runtime_->network_thread();
@@ -208,7 +231,8 @@ PeerConnectionFactory::PeerConnectionFactory(
       std::move(std::make_unique<livekit_ffi::VideoDecoderFactory>());
   dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
-  dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
+  dependencies.audio_processing_builder =
+      std::make_unique<RetainingAudioProcessingBuilder>(audio_processing_);
 
   webrtc::EnableMedia(dependencies);
   peer_factory_ =
@@ -227,6 +251,23 @@ PeerConnectionFactory::~PeerConnectionFactory() {
   audio_device_ = nullptr;
   rtc_runtime_->worker_thread()->BlockingCall(
       [this] { adm_proxy_ = nullptr; });
+}
+
+bool PeerConnectionFactory::set_capture_gain(float gain) const {
+  // The voice engine reads, changes and applies this config on the worker
+  // thread when audio options change, so the same is done here to keep the
+  // two from overwriting each other.
+  return rtc_runtime_->worker_thread()->BlockingCall([&] {
+    webrtc::AudioProcessing* apm = audio_processing_->get();
+    if (apm == nullptr) {
+      return false;
+    }
+    webrtc::AudioProcessing::Config config = apm->GetConfig();
+    config.capture_level_adjustment.enabled = true;
+    config.capture_level_adjustment.post_gain_factor = std::max(gain, 0.0f);
+    apm->ApplyConfig(config);
+    return true;
+  });
 }
 
 std::shared_ptr<PeerConnection> PeerConnectionFactory::create_peer_connection(

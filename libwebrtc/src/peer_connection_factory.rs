@@ -266,6 +266,17 @@ pub mod native {
         fn enable_builtin_agc(&self, enable: bool) -> bool;
         fn enable_builtin_ns(&self, enable: bool) -> bool;
 
+        /// Calls `handler` whenever the platform reports that an input or
+        /// output device was added or removed, or that a default device
+        /// changed. The handler runs on a platform audio thread and must not
+        /// call this factory's device methods from inside the call.
+        fn set_devices_updated_handler(&self, handler: impl Fn() + Send + Sync + 'static);
+
+        /// Scales the captured microphone signal after audio processing:
+        /// `0.0` is silent, `1.0` is unchanged. Returns false when the
+        /// factory has no audio processing module.
+        fn set_capture_gain(&self, gain: f32) -> bool;
+
         // ADM recording control
         // Use this to disable microphone when only using NativeAudioSource
         fn set_adm_recording_enabled(&self, enabled: bool);
@@ -395,6 +406,14 @@ pub mod native {
 
         fn enable_builtin_ns(&self, enable: bool) -> bool {
             self.handle.enable_builtin_ns(enable)
+        }
+
+        fn set_devices_updated_handler(&self, handler: impl Fn() + Send + Sync + 'static) {
+            self.handle.set_devices_updated_handler(handler)
+        }
+
+        fn set_capture_gain(&self, gain: f32) -> bool {
+            self.handle.set_capture_gain(gain)
         }
 
         fn set_adm_recording_enabled(&self, enabled: bool) {

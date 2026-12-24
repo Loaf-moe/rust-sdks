@@ -316,6 +316,28 @@ impl PeerConnectionFactory {
         self.sys_handle.audio_device().enable_builtin_ns(enable)
     }
 
+    /// Calls `handler` whenever the platform reports that an input or output
+    /// device was added or removed, or that a default device changed. It
+    /// replaces any handler set before.
+    ///
+    /// The handler runs on a platform audio thread: it must return quickly
+    /// and must not call the device methods of this factory from inside the
+    /// call. Send a message to another task and read the devices there.
+    pub fn set_devices_updated_handler(&self, handler: impl Fn() + Send + Sync + 'static) {
+        self.sys_handle.audio_device().set_devices_updated_handler(Box::new(
+            webrtc_sys::audio_device_controller::DevicesUpdatedHandler::new(handler),
+        ));
+    }
+
+    /// Scales the captured microphone signal after echo cancellation, noise
+    /// suppression and automatic gain control: `0.0` is silent, `1.0` is
+    /// unchanged. Negative values are treated as `0.0`.
+    ///
+    /// Returns false when the factory has no audio processing module.
+    pub fn set_capture_gain(&self, gain: f32) -> bool {
+        self.sys_handle.set_capture_gain(gain)
+    }
+
     /// Control whether ADM recording (microphone) is enabled.
     ///
     /// When disabled, WebRTC's calls to InitRecording/StartRecording will be no-ops.
