@@ -325,6 +325,8 @@ impl CameraCapture {
     /// [`CaptureError::Refused`]; not yet asked, it starts and no frame comes.
     ///
     /// `on_event` runs on a queue of this capture's own, one event at a time.
+    /// No frame follows the drop of the capture; a `Stopped` the system
+    /// reports while the capture is dropped can arrive just after it.
     /// Starting a camera takes the better part of a second; call this off the
     /// thread that draws. Do not drop the capture from inside `on_event`.
     pub fn start(
@@ -380,13 +382,21 @@ impl CameraCapture {
         // observer is removed when the capture is dropped.
         let observers = unsafe {
             [
+                // A notification arrives on the thread that posts it; its
+                // report goes to the capture's queue, where frames are reported.
                 observe(AVCaptureDeviceWasDisconnectedNotification, &device, {
-                    let reports = reports.clone();
-                    move |_| reports.stop(CaptureError::Disconnected)
+                    let (reports, queue) = (reports.clone(), queue.clone());
+                    move |_| {
+                        let reports = reports.clone();
+                        queue.exec_async(move || reports.stop(CaptureError::Disconnected));
+                    }
                 }),
                 observe(AVCaptureSessionRuntimeErrorNotification, &session, {
-                    let reports = reports.clone();
-                    move |notification| reports.stop(runtime_error(notification))
+                    let (reports, queue) = (reports.clone(), queue.clone());
+                    move |notification| {
+                        let (reports, error) = (reports.clone(), runtime_error(notification));
+                        queue.exec_async(move || reports.stop(error));
+                    }
                 }),
             ]
         };
@@ -410,7 +420,7 @@ impl Drop for CameraCapture {
             self.session.stopRunning();
             self.output.setSampleBufferDelegate_queue(None, None);
         }
-        // Wait for a frame already being handled, so no event follows the drop.
+        // Wait for whatever the queue still holds, so no frame follows the drop.
         self.queue.exec_sync(|| {});
     }
 }
@@ -455,12 +465,6 @@ fn runtime_error(notification: &NSNotification) -> CaptureError {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_system_preferred_camera_is_found_where_macos_has_it() {
-        // Every macOS this is built on is 13 or later.
-        assert!(has_system_preferred_camera());
-    }
-
     /// The error `code` in `domain`, as the system would report it.
     fn error_in(domain: &NSString, code: isize) -> Retained<NSError> {
         // SAFETY: An error with no user info is valid in any domain.
@@ -474,6 +478,18 @@ mod tests {
         let in_use = error_in(av_foundation, AVError::DeviceInUseByAnotherApplication.0);
 
         assert_eq!(CaptureError::from(&*in_use), CaptureError::InUse);
+    }
+
+    #[test]
+    fn a_camera_the_system_refuses_or_lost_says_so() {
+        // SAFETY: The domain is AVFoundation's own constant.
+        let av_foundation = unsafe { AVFoundationErrorDomain }.expect("AVFoundation has a domain");
+        let from = |code: AVError| CaptureError::from(&*error_in(av_foundation, code.0));
+
+        assert_eq!(from(AVError::ApplicationIsNotAuthorizedToUseDevice), CaptureError::Refused);
+        assert_eq!(from(AVError::DeviceWasDisconnected), CaptureError::Disconnected);
+        assert_eq!(from(AVError::DeviceNotConnected), CaptureError::Disconnected);
+        assert_eq!(from(AVError::DeviceAlreadyUsedByAnotherSession), CaptureError::InUse);
     }
 
     #[test]

@@ -342,7 +342,8 @@ pub fn nv12_to_i420(
 /// # Panics
 ///
 /// When `width` or `height` isn't positive, a stride is shorter than its
-/// row, or a plane is shorter than its stride times its rows.
+/// row or longer than `i32::MAX`, or a plane is shorter than its stride
+/// times its rows.
 pub fn yuy2_to_i420(
     src_yuy2: &[u8],
     src_stride_yuy2: u32,
@@ -363,6 +364,12 @@ pub fn yuy2_to_i420(
         let stride = stride as usize;
         stride >= row && len >= stride * (rows - 1) + row
     };
+    assert!(
+        [src_stride_yuy2, dst_stride_y, dst_stride_u, dst_stride_v]
+            .iter()
+            .all(|stride| i32::try_from(*stride).is_ok()),
+        "a stride is longer than i32::MAX"
+    );
     assert!(
         fits(src_yuy2.len(), src_stride_yuy2, chroma_columns * 4, rows),
         "src_yuy2 isn't large enough"
@@ -950,5 +957,13 @@ mod tests {
         let (mut y, mut u, mut v) = ([0; 4], [0; 1], [0; 1]);
 
         yuy2_to_i420(&[0; 6], 4, &mut y, 2, &mut u, 1, &mut v, 1, 2, 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "a stride is longer than i32::MAX")]
+    fn yuy2_with_a_stride_past_what_libyuv_takes_is_refused() {
+        let (mut y, mut u, mut v) = ([0; 2], [0; 1], [0; 1]);
+
+        yuy2_to_i420(&[0; 4], u32::MAX, &mut y, 2, &mut u, 1, &mut v, 1, 2, 1);
     }
 }
