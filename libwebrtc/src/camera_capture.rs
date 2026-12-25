@@ -113,17 +113,21 @@ pub fn cameras() -> Vec<CameraInfo> {
 /// The camera the system would pick: the one the person last chose in any
 /// app's camera menu, else the best one connected.
 pub fn default_camera() -> Option<CameraInfo> {
-    // `systemPreferredCamera` arrived in macOS 13.
-    let has_preferred = AVCaptureDevice::class().responds_to(sel!(systemPreferredCamera));
     // SAFETY: The selector was just checked, and the media type is AVFoundation's own constant.
     let device = unsafe {
-        if has_preferred {
+        if has_system_preferred_camera() {
             AVCaptureDevice::systemPreferredCamera()
         } else {
             AVCaptureDevice::defaultDeviceWithMediaType(AVMediaTypeVideo?)
         }
     };
     device.map(|device| CameraInfo::of(&device))
+}
+
+/// Whether this macOS has `systemPreferredCamera`, which arrived in macOS 13.
+fn has_system_preferred_camera() -> bool {
+    // A class method: the metaclass is what answers for it.
+    AVCaptureDevice::class().metaclass().responds_to(sel!(systemPreferredCamera))
 }
 
 /// Why a camera isn't capturing.
@@ -435,4 +439,15 @@ fn runtime_error(notification: &NSNotification) -> CaptureError {
             },
             |error| CaptureError::from(&*error),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_system_preferred_camera_is_found_where_macos_has_it() {
+        // Every macOS this is built on is 13 or later.
+        assert!(has_system_preferred_camera());
+    }
 }
