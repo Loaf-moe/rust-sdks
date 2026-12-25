@@ -47,7 +47,8 @@ use objc2_av_foundation::{
     AVCaptureDeviceWasDisconnectedNotification, AVCaptureOutput, AVCaptureSession,
     AVCaptureSessionErrorKey, AVCaptureSessionPreset1280x720,
     AVCaptureSessionRuntimeErrorNotification, AVCaptureVideoDataOutput,
-    AVCaptureVideoDataOutputSampleBufferDelegate, AVError, AVMediaTypeVideo,
+    AVCaptureVideoDataOutputSampleBufferDelegate, AVError, AVFoundationErrorDomain,
+    AVMediaTypeVideo,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::CMSampleBuffer;
@@ -145,21 +146,42 @@ pub enum CaptureError {
     /// The camera was unplugged or switched off.
     #[error("the camera was disconnected")]
     Disconnected,
-    /// Anything else AVFoundation reported, whole.
-    #[error("{message} (AVFoundation error {code})")]
-    Other { code: isize, message: String },
+    /// The capture session didn't take the camera as its input.
+    #[error("the capture session refused the camera as an input")]
+    InputRefused,
+    /// The capture session didn't take a video output.
+    #[error("the capture session refused a video output")]
+    OutputRefused,
+    /// The capture session stopped and gave no error.
+    #[error("the capture session stopped with no error given")]
+    StoppedWithoutError,
+    /// Anything else the system reported, whole: the error's domain, its
+    /// code in that domain, and its description.
+    #[error("{message} ({domain} error {code})")]
+    Other { domain: String, code: isize, message: String },
 }
 
 impl From<&NSError> for CaptureError {
     fn from(error: &NSError) -> Self {
+        let domain = error.domain();
+        // SAFETY: The domain is AVFoundation's own constant.
+        let is_av_foundation = unsafe { AVFoundationErrorDomain }.is_some_and(|av| *av == *domain);
         match AVError(error.code()) {
-            AVError::ApplicationIsNotAuthorizedToUseDevice => Self::Refused,
+            AVError::ApplicationIsNotAuthorizedToUseDevice if is_av_foundation => Self::Refused,
             AVError::DeviceInUseByAnotherApplication
-            | AVError::DeviceAlreadyUsedByAnotherSession => Self::InUse,
-            AVError::DeviceWasDisconnected | AVError::DeviceNotConnected => Self::Disconnected,
-            AVError(code) => {
-                Self::Other { code, message: error.localizedDescription().to_string() }
+            | AVError::DeviceAlreadyUsedByAnotherSession
+                if is_av_foundation =>
+            {
+                Self::InUse
             }
+            AVError::DeviceWasDisconnected | AVError::DeviceNotConnected if is_av_foundation => {
+                Self::Disconnected
+            }
+            AVError(code) => Self::Other {
+                domain: domain.to_string(),
+                code,
+                message: error.localizedDescription().to_string(),
+            },
         }
     }
 }
@@ -328,10 +350,7 @@ impl CameraCapture {
                 session.setSessionPreset(AVCaptureSessionPreset1280x720);
             }
             if !session.canAddInput(&input) {
-                return Err(CaptureError::Other {
-                    code: 0,
-                    message: "the capture session refused the camera as an input".to_owned(),
-                });
+                return Err(CaptureError::InputRefused);
             }
             session.addInput(&input);
 
@@ -350,10 +369,7 @@ impl CameraCapture {
                 Some(&queue),
             );
             if !session.canAddOutput(&output) {
-                return Err(CaptureError::Other {
-                    code: 0,
-                    message: "the capture session refused a video output".to_owned(),
-                });
+                return Err(CaptureError::OutputRefused);
             }
             session.addOutput(&output);
             session.commitConfiguration();
@@ -432,13 +448,7 @@ fn runtime_error(notification: &NSNotification) -> CaptureError {
         .userInfo()
         .and_then(|info| info.objectForKey(key))
         .and_then(|error| error.downcast::<NSError>().ok())
-        .map_or(
-            CaptureError::Other {
-                code: 0,
-                message: "the capture session stopped with no error given".to_owned(),
-            },
-            |error| CaptureError::from(&*error),
-        )
+        .map_or(CaptureError::StoppedWithoutError, |error| CaptureError::from(&*error))
 }
 
 #[cfg(test)]
@@ -449,5 +459,33 @@ mod tests {
     fn the_system_preferred_camera_is_found_where_macos_has_it() {
         // Every macOS this is built on is 13 or later.
         assert!(has_system_preferred_camera());
+    }
+
+    /// The error `code` in `domain`, as the system would report it.
+    fn error_in(domain: &NSString, code: isize) -> Retained<NSError> {
+        // SAFETY: An error with no user info is valid in any domain.
+        unsafe { NSError::errorWithDomain_code_userInfo(domain, code, None) }
+    }
+
+    #[test]
+    fn a_camera_another_application_holds_is_in_use() {
+        // SAFETY: The domain is AVFoundation's own constant.
+        let av_foundation = unsafe { AVFoundationErrorDomain }.expect("AVFoundation has a domain");
+        let in_use = error_in(av_foundation, AVError::DeviceInUseByAnotherApplication.0);
+
+        assert_eq!(CaptureError::from(&*in_use), CaptureError::InUse);
+    }
+
+    #[test]
+    fn an_error_of_another_domain_keeps_its_domain_and_code() {
+        let domain = NSString::from_str("NSOSStatusErrorDomain");
+        let other = error_in(&domain, AVError::DeviceInUseByAnotherApplication.0);
+
+        assert!(matches!(
+            CaptureError::from(&*other),
+            CaptureError::Other { domain, code, message: _ }
+                if domain == "NSOSStatusErrorDomain"
+                    && code == AVError::DeviceInUseByAnotherApplication.0
+        ));
     }
 }
