@@ -186,7 +186,7 @@ impl From<&NSError> for CaptureError {
     }
 }
 
-/// One frame from the camera: its pixel buffer, NV12 with full-range levels
+/// One frame from a camera or a screen: its pixel buffer, NV12 with full-range levels
 /// (`kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`).
 #[derive(Clone)]
 pub struct CapturedFrame {
@@ -202,7 +202,20 @@ unsafe impl Send for CapturedFrame {}
 unsafe impl Sync for CapturedFrame {}
 
 impl CapturedFrame {
-    /// The camera's pixel buffer, retained, for a renderer.
+    /// The frame `sample_buffer` carries; `None` when it carries no picture.
+    pub(crate) fn of(sample_buffer: &CMSampleBuffer) -> Option<Self> {
+        // SAFETY: The caller passes a live sample buffer.
+        let (pixel_buffer, time) =
+            unsafe { (sample_buffer.image_buffer(), sample_buffer.presentation_time_stamp()) };
+        let timestamp_us = if time.timescale > 0 {
+            (i128::from(time.value) * 1_000_000 / i128::from(time.timescale)) as i64
+        } else {
+            0
+        };
+        Some(Self { pixel_buffer: pixel_buffer?, timestamp_us })
+    }
+
+    /// The frame's pixel buffer, retained, for a renderer.
     pub fn pixel_buffer(&self) -> CFRetained<CVPixelBuffer> {
         self.pixel_buffer.clone()
     }
@@ -272,22 +285,9 @@ define_class!(
             sample_buffer: &CMSampleBuffer,
             _connection: &AVCaptureConnection,
         ) {
-            // SAFETY: AVFoundation passes a live sample buffer for the length of this call.
-            let (pixel_buffer, time) = unsafe {
-                (sample_buffer.image_buffer(), sample_buffer.presentation_time_stamp())
-            };
-            let Some(pixel_buffer) = pixel_buffer else {
-                return;
-            };
-            let timestamp_us = if time.timescale > 0 {
-                (i128::from(time.value) * 1_000_000 / i128::from(time.timescale)) as i64
-            } else {
-                0
-            };
-            (self.ivars().on_event)(CaptureEvent::Frame(CapturedFrame {
-                pixel_buffer,
-                timestamp_us,
-            }));
+            if let Some(frame) = CapturedFrame::of(sample_buffer) {
+                (self.ivars().on_event)(CaptureEvent::Frame(frame));
+            }
         }
     }
 );

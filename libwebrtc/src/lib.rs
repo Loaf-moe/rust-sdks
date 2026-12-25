@@ -61,6 +61,8 @@ pub mod rtp_parameters;
 pub mod rtp_receiver;
 pub mod rtp_sender;
 pub mod rtp_transceiver;
+#[cfg(target_os = "macos")]
+pub mod screen_capture;
 pub mod session_description;
 pub mod stats;
 pub mod video_codec;
