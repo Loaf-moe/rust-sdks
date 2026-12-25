@@ -615,6 +615,18 @@ pub mod native {
             self.handle.get_cv_pixel_buffer()
         }
 
+        /// The pixel buffer that backs this buffer, retained, or `None` if
+        /// no pixel buffer backs it (a frame decoded in software, say).
+        #[cfg(target_os = "macos")]
+        pub fn retained_pixel_buffer(
+            &self,
+        ) -> Option<objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>> {
+            let pixel_buffer = std::ptr::NonNull::new(self.get_cv_pixel_buffer())?;
+            // SAFETY: The pointer is a live `CVPixelBufferRef` for as long as
+            // `self` is, and `retain` takes a reference of its own.
+            Some(unsafe { objc2_core_foundation::CFRetained::retain(pixel_buffer.cast()) })
+        }
+
         /// Creates a `NativeBuffer` backed by a DMA-BUF file descriptor
         /// (Jetson `NvBufSurface`), for zero-copy hand-off to the hardware
         /// encoder.
@@ -775,5 +787,19 @@ mod cv_pixel_buffer_tests {
         assert_eq!(destroyed.load(Ordering::SeqCst), 0);
         drop(native);
         assert_eq!(destroyed.load(Ordering::SeqCst), 1, "the pixel buffer outlived its frame");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn retained_pixel_buffer_keeps_the_pixel_buffer_alive() {
+        let (buffer, destroyed) = bgra_buffer(16, 8);
+        // SAFETY: `buffer` is a valid pixel buffer whose reference `from_cv_pixel_buffer` takes.
+        let native = unsafe { NativeBuffer::from_cv_pixel_buffer(buffer) };
+        let retained = native.retained_pixel_buffer().expect("a pixel buffer backs this buffer");
+        assert_eq!(objc2_core_foundation::CFRetained::as_ptr(&retained).as_ptr().cast(), buffer);
+        drop(native);
+        assert_eq!(destroyed.load(Ordering::SeqCst), 0, "the retained pixel buffer was destroyed");
+        drop(retained);
+        assert_eq!(destroyed.load(Ordering::SeqCst), 1, "the pixel buffer outlived its last owner");
     }
 }
