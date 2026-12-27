@@ -31,6 +31,8 @@ pub mod media_stream_track;
 pub mod packet_trailer;
 pub mod peer_connection;
 pub mod peer_connection_factory;
+#[cfg(target_os = "linux")]
+pub mod pipewire;
 pub mod prohibit_libsrtp_initialization;
 pub mod rtc_error;
 pub mod rtp_parameters;

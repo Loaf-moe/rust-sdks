@@ -62,6 +62,10 @@ fn main() {
         rust_files.push("src/desktop_capturer.rs");
     }
 
+    if target_os == "linux" {
+        rust_files.push("src/pipewire.rs");
+    }
+
     let mut builder = cxx_build::bridges(rust_files);
 
     builder.files(&[
@@ -103,6 +107,10 @@ fn main() {
 
     if is_desktop {
         builder.file("src/desktop_capturer.cpp");
+    }
+
+    if target_os == "linux" {
+        builder.file("src/pipewire.cpp");
     }
 
     let webrtc_dir = webrtc_sys_build::webrtc_dir();
