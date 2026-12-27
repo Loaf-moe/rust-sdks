@@ -180,7 +180,6 @@ PassthroughVideoDecoderFactory::PassthroughVideoDecoderFactory() {
           profile, webrtc::H264Level::kLevel5_2, packetization_mode));
     }
   }
-  supported_formats_.push_back(webrtc::SdpVideoFormat::H265());
   supported_formats_.push_back(webrtc::SdpVideoFormat::VP8());
   supported_formats_.push_back(webrtc::SdpVideoFormat::VP9Profile0());
   supported_formats_.push_back(webrtc::SdpVideoFormat::AV1Profile0());

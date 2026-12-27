@@ -229,13 +229,20 @@ mod tests {
         assert_ne!(name, PASSTHROUGH_NAME);
     }
 
-    /// The pass-through factory advertises all five codecs.
+    /// The pass-through factory advertises the four codecs Loaf decodes.
     #[test]
-    fn passthrough_factory_advertises_all_five_codecs() {
+    fn passthrough_factory_advertises_its_four_codecs() {
         let formats = ffi_tests::decoder_factory_formats_for_test(PASS_THROUGH);
-        for codec in ["H264", "H265", "VP8", "VP9", "AV1"] {
+        for codec in ["H264", "VP8", "VP9", "AV1"] {
             assert!(formats.iter().any(|f| f == codec), "{codec} missing from {formats:?}");
         }
+    }
+
+    /// Loaf has no H.265 decoder, so a sender is never told it may send it.
+    #[test]
+    fn h265_is_not_offered() {
+        let formats = ffi_tests::decoder_factory_formats_for_test(PASS_THROUGH);
+        assert!(!formats.iter().any(|f| f == "H265"), "{formats:?}");
     }
 
     /// A sink that converts whatever it receives (e.g. a preview) gets a black

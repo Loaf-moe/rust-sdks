@@ -32,7 +32,9 @@ use webrtc_sys::video_track as sys_vt;
 
 use super::video_frame::new_video_frame_buffer;
 use crate::{
-    video_frame::{ntp_time_from_raw, BoxVideoBuffer, EncodedFrameType, EncodedVideoCodec},
+    video_frame::{
+        ntp_time_from_raw, BoxVideoBuffer, EncodedFrameType, EncodedVideoCodec, VideoRotation,
+    },
     video_track::RtcVideoTrack,
 };
 
@@ -61,6 +63,8 @@ pub struct ReceivedEncodedFrame {
     pub width: u32,
     /// Frame size from the most recent keyframe.
     pub height: u32,
+    /// The turn that shows the frame upright, as its sender marked it.
+    pub rotation: VideoRotation,
     /// RTP timestamp (90 kHz).
     pub rtp_timestamp: u32,
     /// Capture time in the receiver's NTP clock, once RTCP sender reports or
@@ -85,6 +89,7 @@ impl std::fmt::Debug for ReceivedEncodedFrame {
             .field("frame_type", &self.frame_type)
             .field("width", &self.width)
             .field("height", &self.height)
+            .field("rotation", &self.rotation)
             .field("rtp_timestamp", &self.rtp_timestamp)
             .field("sequence", &self.sequence)
             .field("after_gap", &self.after_gap)
@@ -205,6 +210,7 @@ impl sys_vt::VideoSink for EncodedTrackObserver {
                 frame_type,
                 width: buffer.width(),
                 height: buffer.height(),
+                rotation: frame.rotation().into(),
                 rtp_timestamp: frame.timestamp(),
                 ntp_time_ms: ntp_time_from_raw(frame.ntp_time_ms()),
                 timestamp_us: frame.timestamp_us(),
@@ -718,7 +724,7 @@ mod loopback_tests {
 
         // `offer_to_receive_video: false` would strip the receive direction
         // from every video transceiver (`sdp_offer_answer.cc`).
-        let options = OfferOptions { offer_to_receive_video: true, ..Default::default() };
+        let options = OfferOptions { offer_to_receive_video: Some(true), ..Default::default() };
         let offer = offerer.create_offer(options).await.unwrap();
         offerer.set_local_description(offer.clone()).await.unwrap();
         answerer.set_remote_description(offer).await.unwrap();
@@ -808,11 +814,6 @@ mod loopback_tests {
     #[tokio::test]
     async fn roundtrip_h264() {
         roundtrip(&H264).await;
-    }
-
-    #[tokio::test]
-    async fn roundtrip_h265() {
-        roundtrip(&H265).await;
     }
 
     #[tokio::test]
@@ -1114,6 +1115,60 @@ mod loopback_tests {
         assert!(frame.buffer.as_native().and_then(|n| n.encoded()).is_none());
         assert!(frame.buffer.to_i420().data().0.len() >= 64 * 64);
 
+        for pc in [&sender_pc, &receiver_pc] {
+            pc.on_ice_candidate(None);
+            pc.on_track(None);
+            pc.close();
+        }
+    }
+
+    /// A frame the sender marks as turned keeps that rotation when it is
+    /// handed over encoded, so the application can draw it upright.
+    #[tokio::test]
+    async fn a_received_frame_keeps_its_rotation() {
+        let _ = env_logger::builder().is_test(true).try_init();
+        let sender_factory =
+            PeerConnectionFactory::with_video_decoder_backend(VideoDecoderBackend::Auto);
+        let receiver_factory =
+            PeerConnectionFactory::with_video_decoder_backend(VideoDecoderBackend::PassThrough);
+        let config = RtcConfiguration {
+            continual_gathering_policy: ContinualGatheringPolicy::GatherOnce,
+            ..Default::default()
+        };
+        let sender_pc = sender_factory.create_peer_connection(config.clone()).unwrap();
+        let receiver_pc = receiver_factory.create_peer_connection(config).unwrap();
+        let source = NativeVideoSource::new(VideoResolution { width: 64, height: 64 }, false);
+        let track = sender_factory.create_video_track("video", source.clone());
+        sender_pc.add_track(MediaStreamTrack::Video(track), &["stream"]).unwrap();
+        let (track_tx, mut track_rx) = mpsc::unbounded_channel();
+        receiver_pc.on_track(Some(Box::new(move |event: TrackEvent| {
+            let _ = track_tx.send(event.track);
+        })));
+        connect(&sender_pc, &receiver_pc).await;
+        let Ok(Some(MediaStreamTrack::Video(remote))) =
+            timeout(RECEIVE_TIMEOUT, track_rx.recv()).await
+        else {
+            panic!("no remote video track");
+        };
+        let mut stream =
+            NativeEncodedVideoStream::new(remote, NativeEncodedVideoStreamOptions::default());
+
+        let mut ticker = tokio::time::interval(FRAME_INTERVAL);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let frame = loop {
+            assert!(Instant::now() < deadline, "no encoded frame within 10 s");
+            ticker.tick().await;
+            source.capture_frame(&VideoFrame::new(
+                VideoRotation::VideoRotation90,
+                I420Buffer::new(64, 64),
+            ));
+            if let Ok(Some(frame)) = timeout(Duration::from_millis(1), stream.next()).await {
+                break frame;
+            }
+        };
+        assert_eq!(frame.rotation, VideoRotation::VideoRotation90);
+
+        drop(stream);
         for pc in [&sender_pc, &receiver_pc] {
             pc.on_ice_candidate(None);
             pc.on_track(None);
