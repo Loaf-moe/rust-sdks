@@ -120,7 +120,8 @@ std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_zero_playout_delay();
 std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_options(bool zero_playout_delay,
-                                            bool enable_warp);
+                                            bool enable_warp,
+                                            VideoDecoderBackend backend);
 std::shared_ptr<PeerConnectionFactory>
 create_peer_connection_factory_with_video_decoder_backend(
     VideoDecoderBackend backend);

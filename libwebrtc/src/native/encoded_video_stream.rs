@@ -1071,12 +1071,12 @@ mod loopback_tests {
 
     /// T3 #34: factories without pass-through decoding still decode.
     #[tokio::test]
-    async fn default_factory_still_decodes() {
+    async fn an_auto_factory_still_decodes() {
         use crate::video_stream::native::NativeVideoStream;
 
         let _ = env_logger::builder().is_test(true).try_init();
-        let (sender_factory, receiver_factory) =
-            (PeerConnectionFactory::default(), PeerConnectionFactory::default());
+        let auto = || PeerConnectionFactory::with_video_decoder_backend(VideoDecoderBackend::Auto);
+        let (sender_factory, receiver_factory) = (auto(), auto());
         let config = RtcConfiguration {
             continual_gathering_policy: ContinualGatheringPolicy::GatherOnce,
             ..Default::default()

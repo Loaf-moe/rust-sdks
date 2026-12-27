@@ -75,10 +75,10 @@ pub struct PeerConnectionFactory {
 }
 
 impl Default for PeerConnectionFactory {
+    /// A factory that hands received video over encoded, which is how Loaf
+    /// takes it: LiveKit builds its factories here and with `with_options`.
     fn default() -> Self {
-        ensure_log_sink();
-        let sys_handle = sys_pcf::ffi::create_peer_connection_factory();
-        Self { sys_handle }
+        Self::with_options(false, false)
     }
 }
 
@@ -100,6 +100,7 @@ impl PeerConnectionFactory {
         let sys_handle = sys_pcf::ffi::create_peer_connection_factory_with_options(
             zero_playout_delay,
             enable_warp,
+            sys_rtc::ffi::VideoDecoderBackend::PassThrough,
         );
         Self { sys_handle }
     }
@@ -496,8 +497,8 @@ mod tests {
         pc.close();
     }
 
-    /// An explicit setting wins over the factory default, and the default
-    /// factory keeps libwebrtc's default (on).
+    /// An explicit setting wins over the factory default, and a factory that
+    /// decodes keeps libwebrtc's default (on).
     #[tokio::test]
     async fn explicit_smoothing_override_wins() {
         let _ = env_logger::builder().is_test(true).try_init();
@@ -511,10 +512,30 @@ mod tests {
         assert!(pc.handle.sys_handle.prerenderer_smoothing());
         pc.close();
 
-        let factory = crate::peer_connection_factory::PeerConnectionFactory::default();
+        let factory =
+            crate::peer_connection_factory::PeerConnectionFactory::with_video_decoder_backend(
+                crate::peer_connection_factory::VideoDecoderBackend::Auto,
+            );
         let pc = factory.create_peer_connection(RtcConfiguration::default()).unwrap();
         assert!(pc.handle.sys_handle.prerenderer_smoothing());
         pc.close();
+    }
+
+    /// LiveKit builds its factory with `default` or `with_options`, so those
+    /// hand received video over encoded. A pass-through factory is known by
+    /// its peer connections: their pre-render smoothing is off.
+    #[tokio::test]
+    async fn the_default_factory_passes_frames_through() {
+        use crate::peer_connection_factory::PeerConnectionFactory;
+
+        let _ = env_logger::builder().is_test(true).try_init();
+        for factory in
+            [PeerConnectionFactory::default(), PeerConnectionFactory::with_options(false, true)]
+        {
+            let pc = factory.create_peer_connection(RtcConfiguration::default()).unwrap();
+            assert!(!pc.handle.sys_handle.prerenderer_smoothing());
+            pc.close();
+        }
     }
 
     #[test]
