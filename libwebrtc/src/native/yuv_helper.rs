@@ -403,6 +403,66 @@ pub fn yuy2_to_i420(
     }
 }
 
+/// Converts packed YUY2 (YUYV 4:2:2: Y0 U Y1 V for each two pixels, as most
+/// webcams give it) to NV12 in one pass. Each chroma pair is the mean of
+/// the two rows it covers.
+///
+/// # Panics
+///
+/// When `width` or `height` isn't positive, a stride is shorter than its
+/// row or longer than `i32::MAX`, or a plane is shorter than its stride
+/// times its rows.
+pub fn yuy2_to_nv12(
+    src_yuy2: &[u8],
+    src_stride_yuy2: u32,
+    dst_y: &mut [u8],
+    dst_stride_y: u32,
+    dst_uv: &mut [u8],
+    dst_stride_uv: u32,
+    width: i32,
+    height: i32,
+) {
+    assert!(width > 0 && height > 0, "width and height must be positive");
+    let (columns, rows) = (width.unsigned_abs() as usize, height.unsigned_abs() as usize);
+    let (chroma_columns, chroma_rows) = (columns.div_ceil(2), rows.div_ceil(2));
+    // The last row of a plane needs its row's bytes, not its whole stride.
+    let fits = |len: usize, stride: u32, row: usize, rows: usize| {
+        let stride = stride as usize;
+        stride >= row && len >= stride * (rows - 1) + row
+    };
+    assert!(
+        [src_stride_yuy2, dst_stride_y, dst_stride_uv]
+            .iter()
+            .all(|stride| i32::try_from(*stride).is_ok()),
+        "a stride is longer than i32::MAX"
+    );
+    assert!(
+        fits(src_yuy2.len(), src_stride_yuy2, chroma_columns * 4, rows),
+        "src_yuy2 isn't large enough"
+    );
+    assert!(fits(dst_y.len(), dst_stride_y, columns, rows), "dst_y isn't large enough");
+    assert!(
+        fits(dst_uv.len(), dst_stride_uv, chroma_columns * 2, chroma_rows),
+        "dst_uv isn't large enough"
+    );
+
+    // SAFETY: each plane holds every byte libyuv reads or writes for a
+    // picture of this size at these strides, as checked above.
+    unsafe {
+        yuv_sys::ffi::yuy2_to_nv12(
+            src_yuy2.as_ptr(),
+            src_stride_yuy2 as i32,
+            dst_y.as_mut_ptr(),
+            dst_stride_y as i32,
+            dst_uv.as_mut_ptr(),
+            dst_stride_uv as i32,
+            width,
+            height,
+        )
+        .unwrap();
+    }
+}
+
 pub fn i444_to_i420(
     src_y: &[u8],
     src_stride_y: u32,
@@ -937,7 +997,7 @@ pub fn argb_to_nv12(
 
 #[cfg(test)]
 mod tests {
-    use super::yuy2_to_i420;
+    use super::{yuy2_to_i420, yuy2_to_nv12};
 
     #[test]
     fn yuy2_becomes_i420_with_each_chroma_pair_averaged_down_the_rows() {
@@ -965,5 +1025,42 @@ mod tests {
         let (mut y, mut u, mut v) = ([0; 2], [0; 1], [0; 1]);
 
         yuy2_to_i420(&[0; 4], u32::MAX, &mut y, 2, &mut u, 1, &mut v, 1, 2, 1);
+    }
+
+    #[test]
+    fn yuy2_becomes_nv12_with_each_chroma_pair_averaged_down_the_rows() {
+        // Two rows of two pixels: Y0 U Y1 V.
+        let yuy2 = [10, 100, 20, 200, 30, 110, 40, 210];
+        let (mut y, mut uv) = ([0; 4], [0; 2]);
+
+        yuy2_to_nv12(&yuy2, 4, &mut y, 2, &mut uv, 2, 2, 2);
+
+        assert_eq!(y, [10, 20, 30, 40]);
+        assert_eq!(uv, [105, 205]);
+    }
+
+    #[test]
+    fn yuy2_of_odd_size_keeps_its_last_row_and_column_in_nv12() {
+        // Three rows of three pixels, in rows of 8 bytes.
+        let yuy2 = [
+            [1, 100, 2, 200, 3, 90, 0, 190],
+            [4, 110, 5, 210, 6, 80, 0, 180],
+            [7, 120, 8, 220, 9, 70, 0, 170],
+        ]
+        .concat();
+        let (mut y, mut uv) = ([0; 9], [0; 8]);
+
+        yuy2_to_nv12(&yuy2, 8, &mut y, 3, &mut uv, 4, 3, 3);
+
+        assert_eq!(y, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(uv, [105, 205, 85, 185, 120, 220, 70, 170]);
+    }
+
+    #[test]
+    #[should_panic(expected = "dst_uv isn't large enough")]
+    fn nv12_chroma_shorter_than_its_size_is_refused() {
+        let (mut y, mut uv) = ([0; 4], [0; 1]);
+
+        yuy2_to_nv12(&[0; 8], 4, &mut y, 2, &mut uv, 2, 2, 2);
     }
 }
