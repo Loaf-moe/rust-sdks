@@ -111,6 +111,21 @@ impl NativeVideoSource {
         Self::new_inner(resolution, false, false)
     }
 
+    /// Creates a source for a pre-encoded screen share.
+    ///
+    /// A screen that isn't changing gives nothing to capture, so libwebrtc
+    /// hands this source's last frame over again when a keyframe is asked
+    /// for; the pass-through encoder sends nothing for it and raises the
+    /// request, which [`NativeVideoSource::on_keyframe_request`] reports.
+    pub fn new_encoded_screen(resolution: VideoResolution) -> NativeVideoSource {
+        Self {
+            sys_handle: vt_sys::ffi::new_encoded_screen_track_source(
+                &vt_sys::ffi::VideoResolution::from(resolution),
+            ),
+            captured_frames: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
     fn new_inner(
         resolution: VideoResolution,
         is_screencast: bool,
@@ -218,6 +233,13 @@ impl NativeVideoSource {
     /// capture loop and forward the request to the upstream encoder.
     pub fn take_keyframe_request(&self) -> bool {
         self.sys_handle.take_keyframe_request()
+    }
+
+    /// Has `report` called each time the pass-through encoder raises a
+    /// keyframe request, on the encoder's thread. Replaces an earlier one.
+    pub fn on_keyframe_request(&self, report: impl Fn() + Send + Sync + 'static) {
+        self.sys_handle
+            .set_keyframe_request_observer(Box::new(vt_sys::KeyframeRequestObserver::new(report)));
     }
 
     /// Returns and clears the pending rate-control target raised by the

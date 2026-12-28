@@ -117,6 +117,15 @@ class VideoTrackSource {
         const {
       return rate_control_state_;
     }
+    std::shared_ptr<livekit::KeyframeRequestReport> keyframe_request_report()
+        const {
+      return keyframe_request_report_;
+    }
+
+    // Has libwebrtc hand this source's last frame over again when a keyframe
+    // is asked for, and once a second while nothing is captured (its
+    // zero-hertz mode, which a screencast with these frame rates gets).
+    void RepeatLastFrame();
 
    private:
     mutable webrtc::Mutex mutex_;
@@ -129,6 +138,8 @@ class VideoTrackSource {
         std::make_shared<std::atomic<bool>>(false);
     std::shared_ptr<livekit::EncodedRateControlState> rate_control_state_ =
         std::make_shared<livekit::EncodedRateControlState>();
+    std::shared_ptr<livekit::KeyframeRequestReport> keyframe_request_report_ =
+        std::make_shared<livekit::KeyframeRequestReport>();
     // Numbers encoded frames in delivery order; guarded by `mutex_`.
     uint64_t encoded_sequence_number_ = 0;
     bool is_screencast_;
@@ -155,6 +166,11 @@ class VideoTrackSource {
   bool take_keyframe_request() const;
   EncodedRateControlRequest take_rate_control_request() const;
 
+  // Has `observer` told each time the pass-through encoder raises a keyframe
+  // request, on the encoder's thread. Replaces an earlier observer.
+  void set_keyframe_request_observer(
+      rust::Box<KeyframeRequestObserver> observer) const;
+
   void set_packet_trailer_handler(
       std::shared_ptr<PacketTrailerHandler> handler) const;
 
@@ -166,6 +182,11 @@ class VideoTrackSource {
 
 std::shared_ptr<VideoTrackSource> new_video_track_source(
     const VideoResolution& resolution, bool is_screencast);
+
+// A source for a pre-encoded screen share: a screencast whose last frame
+// libwebrtc hands over again (see `InternalSource::RepeatLastFrame`).
+std::shared_ptr<VideoTrackSource> new_encoded_screen_track_source(
+    const VideoResolution& resolution);
 
 #ifdef LIVEKIT_TEST
 // Captures encoded frames from several threads at once and returns the

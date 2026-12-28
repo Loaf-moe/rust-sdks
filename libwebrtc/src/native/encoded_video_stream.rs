@@ -474,7 +474,13 @@ mod tests {
 /// connected over host candidates.
 #[cfg(test)]
 mod loopback_tests {
-    use std::time::Duration;
+    use std::{
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        },
+        time::Duration,
+    };
 
     use tokio::{
         sync::mpsc,
@@ -535,6 +541,8 @@ mod loopback_tests {
         options: NativeEncodedVideoStreamOptions,
         /// The receiving peer connection also sends (raw) video back.
         receiver_sends: bool,
+        /// The sender's source is a screen share's.
+        screen_share: bool,
     }
 
     struct Loopback {
@@ -554,7 +562,8 @@ mod loopback_tests {
         /// the codec: libwebrtc only offers pass-through formats for codecs a
         /// real encoder supports, so H265 needs a hardware encoder.
         async fn new(stream: &'static TestStream, config: LoopbackConfig) -> Option<Self> {
-            let LoopbackConfig { prerenderer_smoothing, options, receiver_sends } = config;
+            let LoopbackConfig { prerenderer_smoothing, options, receiver_sends, screen_share } =
+                config;
             let _ = env_logger::builder().is_test(true).try_init();
             let sender_factory = PeerConnectionFactory::default();
             let receiver_factory =
@@ -587,10 +596,12 @@ mod loopback_tests {
             let receiver_pc =
                 receiver_factory.create_peer_connection(config(prerenderer_smoothing)).unwrap();
 
-            let source = NativeVideoSource::new_encoded(VideoResolution {
-                width: stream.width,
-                height: stream.height,
-            });
+            let resolution = VideoResolution { width: stream.width, height: stream.height };
+            let source = if screen_share {
+                NativeVideoSource::new_encoded_screen(resolution)
+            } else {
+                NativeVideoSource::new_encoded(resolution)
+            };
             let track = sender_factory.create_video_track("video", source.clone());
             let transceiver = sender_pc
                 .add_transceiver(
@@ -997,6 +1008,70 @@ mod loopback_tests {
                 break;
             }
         }
+    }
+
+    /// Counts the keyframe requests `lb`'s source reports from here on.
+    fn count_reports(lb: &Loopback) -> Arc<AtomicUsize> {
+        let reports = Arc::new(AtomicUsize::new(0));
+        let counted = reports.clone();
+        lb.source.on_keyframe_request(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        });
+        reports
+    }
+
+    /// A screen share that isn't changing still learns that a keyframe is
+    /// wanted.
+    #[tokio::test]
+    async fn a_keyframe_asked_for_while_nothing_is_captured_is_reported() {
+        let config = LoopbackConfig { screen_share: true, ..Default::default() };
+        let mut lb = Loopback::new(&VP8, config).await.unwrap();
+        lb.start(&VP8).await;
+        let reports = count_reports(&lb);
+
+        lb.remote_track.request_keyframe();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while reports.load(Ordering::Relaxed) == 0 {
+            assert!(Instant::now() < deadline, "no keyframe request was reported within 3 s");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(lb.source.take_keyframe_request());
+    }
+
+    /// The frame libwebrtc hands over again while a screen share isn't
+    /// changing is not sent, and the frames after it continue the stream.
+    #[tokio::test]
+    async fn a_frame_handed_over_again_is_not_sent() {
+        let config = LoopbackConfig { screen_share: true, ..Default::default() };
+        let mut lb = Loopback::new(&VP8, config).await.unwrap();
+        lb.start(&VP8).await;
+        let reports = count_reports(&lb);
+
+        let repeated = timeout(Duration::from_millis(2500), lb.stream.next()).await;
+        assert!(repeated.is_err(), "a frame arrived while nothing was captured");
+
+        let deltas = &VP8.units[1..4];
+        for unit in deltas {
+            tokio::time::sleep(FRAME_INTERVAL).await;
+            lb.send(Sent { stream: &VP8, unit: *unit });
+        }
+        let received = lb.receive(deltas.len()).await;
+        assert!(received.iter().all(|frame| frame.frame_type == EncodedFrameType::Delta));
+        assert_eq!(reports.load(Ordering::Relaxed), 0);
+    }
+
+    /// A camera's source is not a screen share: nothing is handed over again.
+    #[tokio::test]
+    async fn a_camera_source_reports_nothing_while_nothing_is_captured() {
+        let mut lb = Loopback::new(&VP8, Default::default()).await.unwrap();
+        lb.start(&VP8).await;
+        let reports = count_reports(&lb);
+
+        lb.remote_track.request_keyframe();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+
+        assert_eq!(reports.load(Ordering::Relaxed), 0);
     }
 
     /// T3 #30: `RtcVideoTrack::request_keyframe` reaches the sender.

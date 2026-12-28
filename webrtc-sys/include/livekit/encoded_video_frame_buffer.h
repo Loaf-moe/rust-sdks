@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 
@@ -57,6 +58,20 @@ class EncodedRateControlState {
   EncodedRateControlRequest request_;
 };
 
+// Tells the Rust capture side, as it happens, that the pass-through encoder
+// raised a keyframe request. Shared with the owning video source.
+class KeyframeRequestReport {
+ public:
+  // Replaces what `Report` calls.
+  void Set(std::function<void()> report);
+  // Calls what was set, on the caller's thread.
+  void Report();
+
+ private:
+  std::mutex mutex_;
+  std::function<void()> report_;
+};
+
 // A native WebRTC frame buffer carrying one encoded video access unit.
 class EncodedVideoFrameBuffer : public webrtc::VideoFrameBuffer {
  public:
@@ -71,7 +86,8 @@ class EncodedVideoFrameBuffer : public webrtc::VideoFrameBuffer {
       EncodedFrameType frame_type,
       webrtc::scoped_refptr<webrtc::EncodedImageBufferInterface> payload,
       std::shared_ptr<std::atomic<bool>> keyframe_request_flag = nullptr,
-      std::shared_ptr<EncodedRateControlState> rate_control_state = nullptr);
+      std::shared_ptr<EncodedRateControlState> rate_control_state = nullptr,
+      std::shared_ptr<KeyframeRequestReport> keyframe_request_report = nullptr);
   ~EncodedVideoFrameBuffer() override = default;
 
   Type type() const override;
@@ -125,6 +141,7 @@ class EncodedVideoFrameBuffer : public webrtc::VideoFrameBuffer {
   webrtc::scoped_refptr<webrtc::EncodedImageBufferInterface> payload_;
   std::shared_ptr<std::atomic<bool>> keyframe_request_flag_;
   std::shared_ptr<EncodedRateControlState> rate_control_state_;
+  std::shared_ptr<KeyframeRequestReport> keyframe_request_report_;
   const void* stream_id_ = nullptr;
   uint64_t sequence_number_ = 0;
 };

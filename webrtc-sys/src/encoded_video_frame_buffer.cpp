@@ -45,14 +45,16 @@ EncodedVideoFrameBuffer::EncodedVideoFrameBuffer(
     EncodedFrameType frame_type,
     webrtc::scoped_refptr<webrtc::EncodedImageBufferInterface> payload,
     std::shared_ptr<std::atomic<bool>> keyframe_request_flag,
-    std::shared_ptr<EncodedRateControlState> rate_control_state)
+    std::shared_ptr<EncodedRateControlState> rate_control_state,
+    std::shared_ptr<KeyframeRequestReport> keyframe_request_report)
     : width_(width),
       height_(height),
       codec_(codec),
       frame_type_(frame_type),
       payload_(std::move(payload)),
       keyframe_request_flag_(std::move(keyframe_request_flag)),
-      rate_control_state_(std::move(rate_control_state)) {}
+      rate_control_state_(std::move(rate_control_state)),
+      keyframe_request_report_(std::move(keyframe_request_report)) {}
 
 webrtc::VideoFrameBuffer::Type EncodedVideoFrameBuffer::type() const {
   return Type::kNative;
@@ -101,6 +103,21 @@ EncodedVideoFrameBuffer::CropAndScale(int /* offset_x */,
 void EncodedVideoFrameBuffer::request_keyframe() const {
   if (keyframe_request_flag_) {
     keyframe_request_flag_->store(true, std::memory_order_relaxed);
+  }
+  if (keyframe_request_report_) {
+    keyframe_request_report_->Report();
+  }
+}
+
+void KeyframeRequestReport::Set(std::function<void()> report) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  report_ = std::move(report);
+}
+
+void KeyframeRequestReport::Report() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (report_) {
+    report_();
   }
 }
 

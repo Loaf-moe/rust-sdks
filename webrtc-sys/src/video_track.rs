@@ -128,6 +128,13 @@ pub mod ffi {
         ) -> bool;
         fn take_keyframe_request(self: &VideoTrackSource) -> bool;
         fn take_rate_control_request(self: &VideoTrackSource) -> EncodedRateControlRequest;
+        fn set_keyframe_request_observer(
+            self: &VideoTrackSource,
+            observer: Box<KeyframeRequestObserver>,
+        );
+        fn new_encoded_screen_track_source(
+            resolution: &VideoResolution,
+        ) -> SharedPtr<VideoTrackSource>;
         fn set_packet_trailer_handler(
             self: &VideoTrackSource,
             handler: SharedPtr<PacketTrailerHandler>,
@@ -150,6 +157,10 @@ pub mod ffi {
             self: &VideoSinkWrapper,
             constraints: VideoTrackSourceConstraints,
         );
+
+        type KeyframeRequestObserver;
+
+        fn on_keyframe_request(self: &KeyframeRequestObserver);
     }
 }
 
@@ -182,6 +193,22 @@ impl VideoSinkWrapper {
 
     fn on_constraints_changed(&self, constraints: ffi::VideoTrackSourceConstraints) {
         self.observer.on_constraints_changed(constraints);
+    }
+}
+
+/// What a source tells each time the pass-through encoder raises a keyframe
+/// request.
+pub struct KeyframeRequestObserver {
+    report: Box<dyn Fn() + Send + Sync>,
+}
+
+impl KeyframeRequestObserver {
+    pub fn new(report: impl Fn() + Send + Sync + 'static) -> Self {
+        Self { report: Box::new(report) }
+    }
+
+    fn on_keyframe_request(&self) {
+        (self.report)();
     }
 }
 

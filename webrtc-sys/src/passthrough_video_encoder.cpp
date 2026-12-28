@@ -256,6 +256,20 @@ class PassthroughVideoEncoder final : public VideoEncoder {
       encoded_buffer->request_keyframe();
     }
 
+    // libwebrtc hands a screen share's last frame over again when a keyframe
+    // is asked for and while nothing is captured. It was sent once already,
+    // so nothing is sent for it and the chain stands; a keyframe asked for
+    // with it is asked of the capture source.
+    if (IsRepeat(*encoded_buffer)) {
+      if (keyframe_requested) {
+        encoded_buffer->request_keyframe();
+      }
+      encoded_image_callback_->OnFrameDropped(frame.rtp_timestamp(),
+                                              /*spatial_id=*/0,
+                                              /*is_end_of_temporal_unit=*/true);
+      return WEBRTC_VIDEO_CODEC_OK;
+    }
+
     if (!ContinuesChain(*encoded_buffer, is_keyframe)) {
       encoded_buffer->request_keyframe();
       encoded_image_callback_->OnFrameDropped(frame.rtp_timestamp(),
@@ -361,6 +375,12 @@ class PassthroughVideoEncoder final : public VideoEncoder {
   // the receiver. WebRTC can drop frames before Encode() (congestion window,
   // paused encoder, newer frame queued) and the receiver cannot see that gap,
   // so after a gap hold delta frames until the next keyframe.
+  // Whether `buffer` is the frame this encoder took last.
+  bool IsRepeat(const EncodedVideoFrameBuffer& buffer) const {
+    return has_previous_frame_ && buffer.stream_id() == previous_stream_id_ &&
+           buffer.sequence_number() == previous_sequence_number_;
+  }
+
   bool ContinuesChain(const EncodedVideoFrameBuffer& buffer, bool is_keyframe) {
     const bool follows_previous =
         has_previous_frame_ && buffer.stream_id() == previous_stream_id_ &&

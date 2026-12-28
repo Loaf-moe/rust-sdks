@@ -93,6 +93,13 @@ pub mod native {
             Self { handle: vs_imp::NativeVideoSource::new_encoded(resolution) }
         }
 
+        /// Creates a source for a pre-encoded screen share: one that learns
+        /// that a keyframe is wanted while it has nothing to capture
+        /// ([`Self::on_keyframe_request`]).
+        pub fn new_encoded_screen(resolution: VideoResolution) -> Self {
+            Self { handle: vs_imp::NativeVideoSource::new_encoded_screen(resolution) }
+        }
+
         pub fn capture_frame<T: AsRef<dyn VideoBuffer>>(&self, frame: &VideoFrame<T>) -> bool {
             self.handle.capture_frame(frame)
         }
@@ -165,6 +172,12 @@ pub mod native {
         /// pass-through encoder (PLI/FIR or reconfiguration).
         pub fn take_keyframe_request(&self) -> bool {
             self.handle.take_keyframe_request()
+        }
+
+        /// Has `report` called each time the pass-through encoder raises a
+        /// keyframe request, on the encoder's thread. Replaces an earlier one.
+        pub fn on_keyframe_request(&self, report: impl Fn() + Send + Sync + 'static) {
+            self.handle.on_keyframe_request(report);
         }
 
         /// Returns and clears the pending rate-control target raised by the

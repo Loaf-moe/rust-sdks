@@ -299,7 +299,8 @@ bool VideoTrackSource::capture_encoded_frame(
       width, height, ToNativeEncodedCodec(encoded_frame.codec),
       ToNativeEncodedFrameType(encoded_frame.frame_type),
       webrtc::EncodedImageBuffer::Create(payload.data(), payload.size()),
-      source_->keyframe_request_flag(), source_->rate_control_state());
+      source_->keyframe_request_flag(), source_->rate_control_state(),
+      source_->keyframe_request_report());
 
   auto frame = webrtc::VideoFrame::Builder()
                    .set_video_frame_buffer(std::move(buffer))
@@ -335,6 +336,30 @@ webrtc::scoped_refptr<VideoTrackSource::InternalSource> VideoTrackSource::get()
 std::shared_ptr<VideoTrackSource> new_video_track_source(
     const VideoResolution& resolution, bool is_screencast) {
   return std::make_shared<VideoTrackSource>(resolution, is_screencast);
+}
+
+std::shared_ptr<VideoTrackSource> new_encoded_screen_track_source(
+    const VideoResolution& resolution) {
+  auto source = std::make_shared<VideoTrackSource>(resolution, true);
+  source->get()->RepeatLastFrame();
+  return source;
+}
+
+void VideoTrackSource::InternalSource::RepeatLastFrame() {
+  webrtc::VideoTrackSourceConstraints constraints;
+  constraints.min_fps = 0;
+  // libwebrtc holds each frame for one frame's time at this rate.
+  constraints.max_fps = 60;
+  static_cast<webrtc::VideoTrackSourceInterface*>(this)->ProcessConstraints(
+      constraints);
+}
+
+void VideoTrackSource::set_keyframe_request_observer(
+    rust::Box<KeyframeRequestObserver> observer) const {
+  auto shared = std::make_shared<rust::Box<KeyframeRequestObserver>>(
+      std::move(observer));
+  source_->keyframe_request_report()->Set(
+      [shared]() { (*shared)->on_keyframe_request(); });
 }
 
 #ifdef LIVEKIT_TEST
