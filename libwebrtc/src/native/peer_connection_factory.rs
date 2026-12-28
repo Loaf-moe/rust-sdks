@@ -538,6 +538,24 @@ mod tests {
         }
     }
 
+    /// LiveKit sets a connection's configuration again once it knows the ICE
+    /// servers, without naming a smoothing. That leaves the connection's
+    /// smoothing as it was made, which libwebrtc doesn't let change.
+    #[tokio::test]
+    async fn a_passthrough_connection_takes_a_new_configuration() {
+        use crate::peer_connection_factory::PeerConnectionFactory;
+
+        let _ = env_logger::builder().is_test(true).try_init();
+        let pc = PeerConnectionFactory::default()
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+
+        pc.set_configuration(RtcConfiguration::default()).unwrap();
+
+        assert!(!pc.handle.sys_handle.prerenderer_smoothing());
+        pc.close();
+    }
+
     #[test]
     fn video_decoder_backend_maps_to_native_enum() {
         use crate::peer_connection_factory::VideoDecoderBackend;

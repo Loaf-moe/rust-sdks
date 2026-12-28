@@ -213,7 +213,11 @@ impl PeerConnection {
         Self { sys_handle, observer }
     }
 
-    pub fn set_configuration(&self, config: RtcConfiguration) -> Result<(), RtcError> {
+    pub fn set_configuration(&self, mut config: RtcConfiguration) -> Result<(), RtcError> {
+        // A configuration that names no smoothing keeps the connection's own:
+        // libwebrtc refuses to change it, and a pass-through connection is
+        // made with it off.
+        config.prerenderer_smoothing.get_or_insert(self.sys_handle.prerenderer_smoothing());
         let res = self.sys_handle.set_configuration(config.into());
 
         match res {
