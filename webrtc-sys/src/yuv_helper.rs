@@ -145,6 +145,17 @@ pub mod ffi {
             height: i32,
         ) -> Result<()>;
 
+        unsafe fn uyvy_to_nv12(
+            src_uyvy: *const u8,
+            src_stride_uyvy: i32,
+            dst_y: *mut u8,
+            dst_stride_y: i32,
+            dst_uv: *mut u8,
+            dst_stride_uv: i32,
+            width: i32,
+            height: i32,
+        ) -> Result<()>;
+
         unsafe fn i420_to_nv12(
             src_y: *const u8,
             src_stride_y: i32,

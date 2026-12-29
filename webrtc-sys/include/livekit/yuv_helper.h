@@ -192,6 +192,19 @@ static void yuy2_to_nv12(const uint8_t* src_yuy2,
                                     height));
 }
 
+static void uyvy_to_nv12(const uint8_t* src_uyvy,
+                         int src_stride_uyvy,
+                         uint8_t* dst_y,
+                         int dst_stride_y,
+                         uint8_t* dst_uv,
+                         int dst_stride_uv,
+                         int width,
+                         int height) {
+  THROW_ON_ERROR(libyuv::UYVYToNV12(src_uyvy, src_stride_uyvy, dst_y,
+                                    dst_stride_y, dst_uv, dst_stride_uv, width,
+                                    height));
+}
+
 static void i444_to_i420(const uint8_t* src_y,
                          int src_stride_y,
                          const uint8_t* src_u,
