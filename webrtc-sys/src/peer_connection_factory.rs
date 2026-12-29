@@ -98,6 +98,8 @@ pub mod ffi {
 
         fn zero_playout_delay_enabled(self: &PeerConnectionFactory) -> bool;
 
+        fn set_capture_gain(self: &PeerConnectionFactory, gain: f32) -> bool;
+
         fn create_peer_connection(
             self: &PeerConnectionFactory,
             config: RtcConfiguration,

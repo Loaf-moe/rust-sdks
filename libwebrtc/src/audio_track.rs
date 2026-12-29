@@ -26,6 +26,14 @@ pub struct RtcAudioTrack {
 
 impl RtcAudioTrack {
     media_stream_track!();
+
+    /// Scales how loud a remote track is played: `0.0` is silent, `1.0` is as
+    /// sent, up to `10.0`. Values outside that range are clamped. A local
+    /// track ignores it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_volume(&self, volume: f64) {
+        self.handle.set_volume(volume);
+    }
 }
 
 impl Debug for RtcAudioTrack {

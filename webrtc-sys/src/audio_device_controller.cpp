@@ -26,6 +26,29 @@ AudioDeviceController::AudioDeviceController(
     webrtc::scoped_refptr<AdmProxy> adm_proxy)
     : rtc_runtime_(std::move(rtc_runtime)), adm_proxy_(std::move(adm_proxy)) {}
 
+AudioDeviceController::~AudioDeviceController() {
+  if (devices_observer_) {
+    adm_proxy_->SetObserver(nullptr);
+  }
+}
+
+AudioDeviceController::DevicesObserver::DevicesObserver(
+    rust::Box<DevicesUpdatedHandler> handler)
+    : handler_(std::move(handler)) {}
+
+void AudioDeviceController::DevicesObserver::OnDevicesUpdated() {
+  handler_->on_devices_updated();
+}
+
+void AudioDeviceController::set_devices_updated_handler(
+    rust::Box<DevicesUpdatedHandler> handler) const {
+  auto observer = std::make_unique<DevicesObserver>(std::move(handler));
+  // The proxy swaps the observer on the worker thread before this returns,
+  // so the one being replaced is no longer registered when it is destroyed.
+  adm_proxy_->SetObserver(observer.get());
+  devices_observer_ = std::move(observer);
+}
+
 int16_t AudioDeviceController::playout_devices() const {
   return adm_proxy_->PlayoutDevices();
 }

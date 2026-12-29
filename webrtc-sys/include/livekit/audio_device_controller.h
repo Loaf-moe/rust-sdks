@@ -19,8 +19,15 @@
 #include <memory>
 
 #include "api/scoped_refptr.h"
+#include "api/audio/audio_device.h"
 #include "livekit/adm_proxy.h"
 #include "rust/cxx.h"
+
+namespace livekit_ffi {
+class AudioDeviceController;
+class DevicesUpdatedHandler;
+}  // namespace livekit_ffi
+#include "webrtc-sys/src/audio_device_controller.rs.h"
 
 namespace livekit_ffi {
 
@@ -30,6 +37,14 @@ class AudioDeviceController {
  public:
   AudioDeviceController(std::shared_ptr<RtcRuntime> rtc_runtime,
                         webrtc::scoped_refptr<AdmProxy> adm_proxy);
+  ~AudioDeviceController();
+
+  // Calls `handler` whenever the platform reports that an input or output
+  // device was added or removed, or that a default device changed. It
+  // replaces any handler set before. The handler runs on a platform thread
+  // and must not call back into this controller from inside the call.
+  void set_devices_updated_handler(
+      rust::Box<DevicesUpdatedHandler> handler) const;
 
   // Device enumeration
   int16_t playout_devices() const;
@@ -80,6 +95,15 @@ class AudioDeviceController {
   bool is_platform_adm_active() const;
 
  private:
+  class DevicesObserver : public webrtc::AudioDeviceObserver {
+   public:
+    explicit DevicesObserver(rust::Box<DevicesUpdatedHandler> handler);
+    void OnDevicesUpdated() override;
+
+   private:
+    rust::Box<DevicesUpdatedHandler> handler_;
+  };
+
   // The AdmProxy marshals its calls onto the runtime's worker thread, keep
   // the runtime (and its threads) alive as long as Rust can reach the proxy.
   // Declaration order matters: rtc_runtime_ must be declared before
@@ -87,6 +111,8 @@ class AudioDeviceController {
   // the worker thread, which must still be running at that point.
   std::shared_ptr<RtcRuntime> rtc_runtime_;
   webrtc::scoped_refptr<AdmProxy> adm_proxy_;
+  // Registered with the proxy for as long as it is held here.
+  mutable std::unique_ptr<DevicesObserver> devices_observer_;
 };
 
 }  // namespace livekit_ffi

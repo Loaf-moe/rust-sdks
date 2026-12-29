@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "api/audio/audio_processing.h"
 #include "api/environment/environment_factory.h"
 #include "api/peer_connection_interface.h"
 #include "api/scoped_refptr.h"
@@ -83,6 +84,12 @@ class PeerConnectionFactory {
   std::shared_ptr<AudioDeviceController> audio_device() const;
   bool zero_playout_delay_enabled() const;
 
+  // Scales the captured microphone signal after echo cancellation, noise
+  // suppression and automatic gain control: 0 is silent, 1 is unchanged.
+  // Negative values are treated as 0. Returns false when this factory has no
+  // audio processing module.
+  bool set_capture_gain(float gain) const;
+
  private:
   // Declaration order matters: rtc_runtime_ must be declared before
   // adm_proxy_/audio_device_ so it is destroyed last. Releasing the proxy
@@ -91,6 +98,10 @@ class PeerConnectionFactory {
   std::shared_ptr<RtcRuntime> rtc_runtime_;
   webrtc::scoped_refptr<AdmProxy> adm_proxy_;
   std::shared_ptr<AudioDeviceController> audio_device_;
+  // Shared with the builder handed to the media engine, which fills it in
+  // when the engine builds its audio processing module.
+  std::shared_ptr<webrtc::scoped_refptr<webrtc::AudioProcessing>>
+      audio_processing_;
   webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> peer_factory_;
   // Not owned: the media engine inside peer_factory_ owns it, so it lives as
   // long as peer_factory_ does.
