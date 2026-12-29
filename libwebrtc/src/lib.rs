@@ -46,6 +46,8 @@ pub mod audio_frame;
 pub mod audio_source;
 pub mod audio_stream;
 pub mod audio_track;
+#[cfg(target_os = "macos")]
+pub mod camera_capture;
 pub mod data_channel;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod desktop_capturer;
@@ -59,6 +61,8 @@ pub mod rtp_parameters;
 pub mod rtp_receiver;
 pub mod rtp_sender;
 pub mod rtp_transceiver;
+#[cfg(target_os = "macos")]
+pub mod screen_capture;
 pub mod session_description;
 pub mod stats;
 pub mod video_codec;
