@@ -75,10 +75,10 @@ pub struct PeerConnectionFactory {
 }
 
 impl Default for PeerConnectionFactory {
+    /// A factory that hands received video over encoded, which is how Loaf
+    /// takes it: LiveKit builds its factories here and with `with_options`.
     fn default() -> Self {
-        ensure_log_sink();
-        let sys_handle = sys_pcf::ffi::create_peer_connection_factory();
-        Self { sys_handle }
+        Self::with_options(false, false)
     }
 }
 
@@ -100,7 +100,19 @@ impl PeerConnectionFactory {
         let sys_handle = sys_pcf::ffi::create_peer_connection_factory_with_options(
             zero_playout_delay,
             enable_warp,
+            sys_rtc::ffi::VideoDecoderBackend::PassThrough,
         );
+        Self { sys_handle }
+    }
+
+    /// Creates a [`PeerConnectionFactory`] whose received video is handled by
+    /// `backend`.
+    pub fn with_video_decoder_backend(
+        backend: crate::peer_connection_factory::VideoDecoderBackend,
+    ) -> Self {
+        ensure_log_sink();
+        let sys_handle =
+            sys_pcf::ffi::create_peer_connection_factory_with_video_decoder_backend(backend.into());
         Self { sys_handle }
     }
 
@@ -397,6 +409,28 @@ impl PeerConnectionFactory {
     }
 }
 
+impl From<crate::peer_connection_factory::VideoDecoderBackend>
+    for sys_rtc::ffi::VideoDecoderBackend
+{
+    fn from(value: crate::peer_connection_factory::VideoDecoderBackend) -> Self {
+        match value {
+            crate::peer_connection_factory::VideoDecoderBackend::Auto => Self::Auto,
+            crate::peer_connection_factory::VideoDecoderBackend::PassThrough => Self::PassThrough,
+        }
+    }
+}
+
+impl From<sys_rtc::ffi::VideoDecoderBackend>
+    for crate::peer_connection_factory::VideoDecoderBackend
+{
+    fn from(value: sys_rtc::ffi::VideoDecoderBackend) -> Self {
+        match value {
+            sys_rtc::ffi::VideoDecoderBackend::PassThrough => Self::PassThrough,
+            _ => Self::Auto,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,5 +480,92 @@ mod tests {
     #[test]
     fn severity_none_is_dropped() {
         assert_eq!(log_level(LoggingSeverity::None), None);
+    }
+
+    /// A pass-through factory turns libwebrtc's pre-render smoothing off: its
+    /// render queue drops decoded frames, and with a pass-through decoder each
+    /// of those is a lost access unit.
+    #[tokio::test]
+    async fn passthrough_factory_defaults_smoothing_off() {
+        let _ = env_logger::builder().is_test(true).try_init();
+        let factory =
+            crate::peer_connection_factory::PeerConnectionFactory::with_video_decoder_backend(
+                crate::peer_connection_factory::VideoDecoderBackend::PassThrough,
+            );
+        let pc = factory.create_peer_connection(RtcConfiguration::default()).unwrap();
+        assert!(!pc.handle.sys_handle.prerenderer_smoothing());
+        pc.close();
+    }
+
+    /// An explicit setting wins over the factory default, and a factory that
+    /// decodes keeps libwebrtc's default (on).
+    #[tokio::test]
+    async fn explicit_smoothing_override_wins() {
+        let _ = env_logger::builder().is_test(true).try_init();
+        let factory =
+            crate::peer_connection_factory::PeerConnectionFactory::with_video_decoder_backend(
+                crate::peer_connection_factory::VideoDecoderBackend::PassThrough,
+            );
+        let mut config = RtcConfiguration::default();
+        config.prerenderer_smoothing = Some(true);
+        let pc = factory.create_peer_connection(config).unwrap();
+        assert!(pc.handle.sys_handle.prerenderer_smoothing());
+        pc.close();
+
+        let factory =
+            crate::peer_connection_factory::PeerConnectionFactory::with_video_decoder_backend(
+                crate::peer_connection_factory::VideoDecoderBackend::Auto,
+            );
+        let pc = factory.create_peer_connection(RtcConfiguration::default()).unwrap();
+        assert!(pc.handle.sys_handle.prerenderer_smoothing());
+        pc.close();
+    }
+
+    /// LiveKit builds its factory with `default` or `with_options`, so those
+    /// hand received video over encoded. A pass-through factory is known by
+    /// its peer connections: their pre-render smoothing is off.
+    #[tokio::test]
+    async fn the_default_factory_passes_frames_through() {
+        use crate::peer_connection_factory::PeerConnectionFactory;
+
+        let _ = env_logger::builder().is_test(true).try_init();
+        for factory in
+            [PeerConnectionFactory::default(), PeerConnectionFactory::with_options(false, true)]
+        {
+            let pc = factory.create_peer_connection(RtcConfiguration::default()).unwrap();
+            assert!(!pc.handle.sys_handle.prerenderer_smoothing());
+            pc.close();
+        }
+    }
+
+    /// LiveKit sets a connection's configuration again once it knows the ICE
+    /// servers, without naming a smoothing. That leaves the connection's
+    /// smoothing as it was made, which libwebrtc doesn't let change.
+    #[tokio::test]
+    async fn a_passthrough_connection_takes_a_new_configuration() {
+        use crate::peer_connection_factory::PeerConnectionFactory;
+
+        let _ = env_logger::builder().is_test(true).try_init();
+        let pc = PeerConnectionFactory::default()
+            .create_peer_connection(RtcConfiguration::default())
+            .unwrap();
+
+        pc.set_configuration(RtcConfiguration::default()).unwrap();
+
+        assert!(!pc.handle.sys_handle.prerenderer_smoothing());
+        pc.close();
+    }
+
+    #[test]
+    fn video_decoder_backend_maps_to_native_enum() {
+        use crate::peer_connection_factory::VideoDecoderBackend;
+        let cases = [
+            (VideoDecoderBackend::Auto, sys_rtc::ffi::VideoDecoderBackend::Auto),
+            (VideoDecoderBackend::PassThrough, sys_rtc::ffi::VideoDecoderBackend::PassThrough),
+        ];
+        for (backend, expected) in cases {
+            assert_eq!(sys_rtc::ffi::VideoDecoderBackend::from(backend), expected);
+            assert_eq!(VideoDecoderBackend::from(expected), backend);
+        }
     }
 }
