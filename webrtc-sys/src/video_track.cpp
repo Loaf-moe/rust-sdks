@@ -354,6 +354,11 @@ void VideoTrackSource::InternalSource::RepeatLastFrame() {
       constraints);
 }
 
+void VideoTrackSource::InternalSource::RequestRefreshFrame() {
+  keyframe_request_flag_->store(true, std::memory_order_relaxed);
+  keyframe_request_report_->Report();
+}
+
 void VideoTrackSource::set_keyframe_request_observer(
     rust::Box<KeyframeRequestObserver> observer) const {
   auto shared = std::make_shared<rust::Box<KeyframeRequestObserver>>(

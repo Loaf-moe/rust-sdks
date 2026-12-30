@@ -543,6 +543,9 @@ mod loopback_tests {
         receiver_sends: bool,
         /// The sender's source is a screen share's.
         screen_share: bool,
+        /// Counts the keyframe requests the source reports from before it
+        /// is connected.
+        reports: Option<Arc<AtomicUsize>>,
     }
 
     struct Loopback {
@@ -562,8 +565,13 @@ mod loopback_tests {
         /// the codec: libwebrtc only offers pass-through formats for codecs a
         /// real encoder supports, so H265 needs a hardware encoder.
         async fn new(stream: &'static TestStream, config: LoopbackConfig) -> Option<Self> {
-            let LoopbackConfig { prerenderer_smoothing, options, receiver_sends, screen_share } =
-                config;
+            let LoopbackConfig {
+                prerenderer_smoothing,
+                options,
+                receiver_sends,
+                screen_share,
+                reports,
+            } = config;
             let _ = env_logger::builder().is_test(true).try_init();
             let sender_factory = PeerConnectionFactory::default();
             let receiver_factory =
@@ -602,6 +610,11 @@ mod loopback_tests {
             } else {
                 NativeVideoSource::new_encoded(resolution)
             };
+            if let Some(reports) = reports {
+                source.on_keyframe_request(move || {
+                    reports.fetch_add(1, Ordering::Relaxed);
+                });
+            }
             let track = sender_factory.create_video_track("video", source.clone());
             let transceiver = sender_pc
                 .add_transceiver(
@@ -1037,6 +1050,30 @@ mod loopback_tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert!(lb.source.take_keyframe_request());
+    }
+
+    /// What a screen share captured before anything took its frames is
+    /// lost, and a still screen captures nothing more: the source asks for a
+    /// keyframe when what sends its frames joins, and that keyframe arrives.
+    #[tokio::test]
+    async fn a_keyframe_is_asked_for_when_what_sends_the_frames_joins() {
+        let reports = Arc::new(AtomicUsize::new(0));
+        let config = LoopbackConfig {
+            screen_share: true,
+            reports: Some(reports.clone()),
+            ..Default::default()
+        };
+        let mut lb = Loopback::new(&VP8, config).await.unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while reports.load(Ordering::Relaxed) == 0 {
+            assert!(Instant::now() < deadline, "no keyframe request was reported within 3 s");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(lb.source.take_keyframe_request());
+
+        // Answered with a keyframe, the stream starts.
+        lb.start(&VP8).await;
     }
 
     /// The frame libwebrtc hands over again while a screen share isn't

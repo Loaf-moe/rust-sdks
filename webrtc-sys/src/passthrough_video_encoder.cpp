@@ -252,18 +252,15 @@ class PassthroughVideoEncoder final : public VideoEncoder {
                     [](VideoFrameType type) {
                       return type == VideoFrameType::kVideoFrameKey;
                     });
-    if (keyframe_requested && !is_keyframe) {
-      encoded_buffer->request_keyframe();
-    }
-
     // libwebrtc hands a screen share's last frame over again when a keyframe
     // is asked for and while nothing is captured. It was sent once already,
     // so nothing is sent for it and the chain stands; a keyframe asked for
-    // with it is asked of the capture source.
-    if (IsRepeat(*encoded_buffer)) {
-      if (keyframe_requested) {
-        encoded_buffer->request_keyframe();
-      }
+    // with it is asked of the capture source, once.
+    const bool is_repeat = IsRepeat(*encoded_buffer);
+    if (keyframe_requested && (is_repeat || !is_keyframe)) {
+      encoded_buffer->request_keyframe();
+    }
+    if (is_repeat) {
       encoded_image_callback_->OnFrameDropped(frame.rtp_timestamp(),
                                               /*spatial_id=*/0,
                                               /*is_end_of_temporal_unit=*/true);

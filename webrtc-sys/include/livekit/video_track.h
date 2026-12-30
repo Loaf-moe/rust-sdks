@@ -127,6 +127,12 @@ class VideoTrackSource {
     // zero-hertz mode, which a screencast with these frame rates gets).
     void RepeatLastFrame();
 
+    // libwebrtc asks for a frame while it has none of this source's to hand
+    // over again: what was captured before anything took the frames is
+    // lost, and a screen that isn't changing captures nothing more. A
+    // keyframe is asked of the capture source.
+    void RequestRefreshFrame() override;
+
    private:
     mutable webrtc::Mutex mutex_;
     webrtc::TimestampAligner timestamp_aligner_;
