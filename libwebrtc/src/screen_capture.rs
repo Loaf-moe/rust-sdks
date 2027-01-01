@@ -63,6 +63,9 @@ pub struct CaptureLimits {
     /// The most rows of pixels a frame has; taller content is scaled down to
     /// it. `None` captures the content at its own size.
     pub max_height: Option<u32>,
+    /// The most pixels either side of a frame has; larger content is scaled
+    /// down to it. `None` sets no such limit.
+    pub max_side: Option<u32>,
     /// The most frames captured in a second.
     pub frames_a_second: u32,
 }
@@ -141,18 +144,25 @@ pub enum CaptureEvent<'a> {
     Ended(CaptureEnd),
 }
 
-/// The size `content` is captured at with at most `max_height` rows: its own
-/// size when it fits, otherwise scaled down to that height with its shape
-/// kept. Sizes are even, as the pixel format's half-size colour plane needs.
-fn captured_size(content: (u32, u32), max_height: Option<u32>) -> (u32, u32) {
+/// The size `content` is captured at with at most `max_height` rows and at
+/// most `max_side` pixels a side: its own size when it fits, otherwise scaled
+/// down to the limit it passes furthest, with its shape kept. Sizes are
+/// even, as the pixel format's half-size colour plane needs.
+fn captured_size(content: (u32, u32), max_height: Option<u32>, max_side: Option<u32>) -> (u32, u32) {
     let (width, height) = content;
     let even = |length: u32| (length.max(2) / 2) * 2;
-    match max_height {
-        Some(max) if height > max => {
-            let scaled = u64::from(width) * u64::from(max) / u64::from(height);
-            (even(scaled as u32), even(max))
-        }
-        _ => (even(width), even(height)),
+    // The most rows, and the most columns, the limits leave.
+    let rows = max_height.into_iter().chain(max_side).min().unwrap_or(height);
+    let columns = max_side.unwrap_or(width);
+    // Scaling to the rows would leave this many columns.
+    let columns_at_rows = u64::from(width) * u64::from(rows) / u64::from(height.max(1));
+    if height > rows && columns_at_rows <= u64::from(columns) {
+        (even(columns_at_rows as u32), even(rows))
+    } else if width > columns {
+        let scaled = u64::from(height) * u64::from(columns) / u64::from(width);
+        (even(columns), even(scaled as u32))
+    } else {
+        (even(width), even(height))
     }
 }
 
@@ -354,7 +364,7 @@ fn configuration(
     content: (u32, u32),
     limits: CaptureLimits,
 ) -> (Retained<SCStreamConfiguration>, (u32, u32)) {
-    let (width, height) = captured_size(content, limits.max_height);
+    let (width, height) = captured_size(content, limits.max_height, limits.max_side);
     // SAFETY: Setting plain properties of a configuration this function made.
     let configuration = unsafe {
         let configuration = SCStreamConfiguration::new();
@@ -635,19 +645,35 @@ mod tests {
 
     #[test]
     fn content_that_fits_is_captured_at_its_own_size() {
-        assert_eq!(captured_size((1280, 720), Some(1080)), (1280, 720));
-        assert_eq!(captured_size((4112, 2580), None), (4112, 2580));
+        assert_eq!(captured_size((1280, 720), Some(1080), None), (1280, 720));
+        assert_eq!(captured_size((4112, 2580), None, None), (4112, 2580));
+        assert_eq!(captured_size((4096, 2304), None, Some(4096)), (4096, 2304));
     }
 
     #[test]
     fn taller_content_is_scaled_to_the_height_with_its_shape_kept() {
-        assert_eq!(captured_size((4112, 2580), Some(1080)), (1720, 1080));
-        assert_eq!(captured_size((3840, 2160), Some(720)), (1280, 720));
+        assert_eq!(captured_size((4112, 2580), Some(1080), None), (1720, 1080));
+        assert_eq!(captured_size((3840, 2160), Some(720), None), (1280, 720));
+    }
+
+    #[test]
+    fn content_with_a_side_past_the_limit_is_scaled_to_it_with_its_shape_kept() {
+        // Wide, tall, and past both.
+        assert_eq!(captured_size((5120, 2880), None, Some(4096)), (4096, 2304));
+        assert_eq!(captured_size((2304, 5120), None, Some(4096)), (1842, 4096));
+        assert_eq!(captured_size((6016, 3384), None, Some(4096)), (4096, 2304));
+    }
+
+    #[test]
+    fn the_limit_content_passes_furthest_decides_its_size() {
+        assert_eq!(captured_size((5120, 2880), Some(1080), Some(4096)), (1920, 1080));
+        // A strip wider than the side allows at the rows asked for.
+        assert_eq!(captured_size((10000, 1200), Some(1080), Some(4096)), (4096, 490));
     }
 
     #[test]
     fn an_odd_size_is_captured_one_pixel_smaller() {
-        assert_eq!(captured_size((1281, 721), None), (1280, 720));
+        assert_eq!(captured_size((1281, 721), None, None), (1280, 720));
     }
 
     #[test]
